@@ -73,11 +73,11 @@ if job:
     phase = job.get("phase", "")
     pct = float(job.get("pct") or 0.0)
     started = float(job.get("started_at") or job.get("created") or 0)
-    elapsed = time.time() - started if status in ("running", "stopping") else \
+    elapsed = time.time() - started if status in ("running", "stopping", "queued") else \
         float(job.get("elapsed") or 0)
 
     st.subheader("الحالة: " + STATUS_AR.get(status, status))
-    if status in ("running", "stopping"):
+    if status in ("running", "stopping", "queued"):
         stage = STAGE_AR.get(job.get("stage", ""), job.get("stage", ""))
         st.progress(min(1.0, pct), text="%s · %.0f%% · %s" % (
             phase == "transcribe" and "التفريغ" or stage, pct * 100, human(elapsed)))
@@ -158,7 +158,7 @@ if job:
                 runner.start(job["id"], "montage")
                 st.rerun()
 
-    if status in ("running", "stopping"):
+    if status in ("running", "stopping", "queued"):
         time.sleep(2)
         st.rerun()
 
