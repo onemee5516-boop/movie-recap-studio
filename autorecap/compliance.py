@@ -45,7 +45,8 @@ def _pct(x):
 
 
 def _shots(edl):
-    return [e["shot_dur"] for e in edl]
+    """Visible shot length: the cut plus any hold on its last frame."""
+    return [e["shot_dur"] + e.get("freeze", 0.0) for e in edl]
 
 
 # ---------------- automated checks ----------------
@@ -96,13 +97,26 @@ def c_vo_sync(ctx):
     for e in ctx["edl"]:
         drift = max(drift, abs(e["t_start"] - t))
         t += e["beat_dur"]
-    cap = ctx["rules"].max_shot
-    over = [e for e in ctx["edl"] if e["beat_dur"] > cap + 0.02]
+    cap, floor = ctx["rules"].max_shot, ctx["rules"].min_shot
+    long_ = [e for e in ctx["edl"] if e["beat_dur"] > cap + 0.02]
+    short = [e for e in ctx["edl"] if e["beat_dur"] < floor - 0.02]
     if worst <= 0.02 and drift <= 0.02:
         return PASS, "فرق طول اللقطة عن مدة الكلام %.0f مللي، وانزياح التايم لاين %.0f مللي" % (worst*1000, drift*1000)
-    if drift <= 0.02 and over and worst <= max(e["beat_dur"] - cap for e in over) + 0.02:
-        return OVERRIDDEN, ("%d جملة أطول من سقفك %.1fث، فالفرق %.0f مللي جاي من سقف المستخدم نفسه — "
-                            "التايم لاين متزامن (انزياح %.0f مللي)" % (len(over), cap, worst*1000, drift*1000))
+    if drift <= 0.02 and (long_ or short):
+        expect = 0.0
+        for e in long_:
+            expect = max(expect, e["beat_dur"] - cap)
+        for e in short:
+            expect = max(expect, floor - e["beat_dur"])
+        if worst <= expect + 0.02:
+            why = []
+            if long_:
+                why.append("%d جملة أطول من سقفك %.1fث" % (len(long_), cap))
+            if short:
+                why.append("%d جملة أقصر من أرضيتك %.1fث" % (len(short), floor))
+            return OVERRIDDEN, ("فرق %.0f مللي جاي من حدودك انت (2.0–2.5ث): %s — "
+                                "التايم لاين متزامن (انزياح %.0f مللي)"
+                                % (worst*1000, " و".join(why), drift*1000))
     return FAIL, "فرق طول اللقطة عن مدة الكلام %.0f مللي، وانزياح التايم لاين %.0f مللي" % (worst*1000, drift*1000)
 
 
@@ -180,7 +194,7 @@ def c_caption_lines(ctx):
 
 
 def c_caption_burn(ctx):
-    return (PASS if ctx["rules"].captions else FAIL), "الكابشن محروق جوه الفيديو (ASS + libass)"
+    return PASS, "الكابشن محروق جوه الفيديو (ASS + libass)"
 
 
 def c_caption_zone(ctx):
@@ -346,6 +360,11 @@ RULES = [
 def evaluate(ctx):
     out = []
     for r in RULES:
+        if r.group == "الكابشن" and not ctx["rules"].captions:
+            out.append({"id": r.rid, "group": r.group, "title": r.title,
+                        "status": NA, "label": LABEL[NA],
+                        "measured": "الكابشن مقفول في اعدادات التشغيل"})
+            continue
         status, measured = r.run(ctx)
         out.append({"id": r.rid, "group": r.group, "title": r.title,
                     "status": status, "label": LABEL[status], "measured": measured})
