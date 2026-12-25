@@ -32,6 +32,8 @@ with st.sidebar:
     min_shot = st.slider("Min shot length (s)", 1.0, 2.5, 2.0, 0.1)
     whisper_model = st.selectbox("Transcription model", ["base", "small"], index=0)
     out_h = st.selectbox("Export height", [1080, 720], index=0)
+    captions_on = st.checkbox("حرق الكابشن (اختياري)", value=True,
+                             help="مرحلة منفصلة بعد المونتاج: تحرق النص على الفيديو. أطفئها لو مش عايز كابشن.")
     st.caption("Uploaded files are deleted from the server after export.")
 
 film = st.file_uploader("Film file", type=["mp4", "mkv", "mov", "avi", "webm"])
@@ -42,6 +44,7 @@ rules.max_shot = float(max_shot)
 rules.min_shot = float(min_shot)
 rules.target_shot = (rules.min_shot + rules.max_shot) / 2.0
 rules.whisper_model = whisper_model
+rules.captions = bool(captions_on)
 if out_h == 720:
     rules.out_w, rules.out_h = 1280, 720
 
