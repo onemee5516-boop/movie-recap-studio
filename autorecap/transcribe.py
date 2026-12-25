@@ -9,22 +9,34 @@ def _load(model_size, compute_type):
 
 def transcribe(audio_path, model_size="small", compute_type="int8",
                language="", progress=None):
+    import gc
     model = _load(model_size, compute_type)
-    segments, info = model.transcribe(
-        audio_path, vad_filter=True, word_timestamps=True,
-        language=(language or None), beam_size=1, condition_on_previous_text=False)
     out = []
-    for s in segments:
-        words = [{"start": float(w.start), "end": float(w.end), "word": (w.word or "").strip()}
-                 for w in (s.words or [])]
-        txt = (s.text or "").strip()
-        if not txt:
-            continue
-        out.append({"start": float(s.start), "end": float(s.end), "text": txt, "words": words})
-        if progress:
-            progress(float(s.end))
-    return {"segments": out, "language": getattr(info, "language", None),
-            "duration": getattr(info, "duration", None)}
+    lang = dur = None
+    try:
+        segments, info = model.transcribe(
+            audio_path, vad_filter=True, word_timestamps=True,
+            language=(language or None), beam_size=1, condition_on_previous_text=False)
+        lang = getattr(info, "language", None)
+        dur = getattr(info, "duration", None)
+        for s in segments:
+            words = [{"start": float(w.start), "end": float(w.end), "word": (w.word or "").strip()}
+                     for w in (s.words or [])]
+            txt = (s.text or "").strip()
+            if not txt:
+                continue
+            out.append({"start": float(s.start), "end": float(s.end),
+                        "text": txt, "words": words})
+            if progress:
+                progress(float(s.end))
+    finally:
+        # release the whisper model's memory before CLIP loads
+        try:
+            del model
+        except Exception:
+            pass
+        gc.collect()
+    return {"segments": out, "language": lang, "duration": dur}
 
 
 _SPLIT = re.compile(r"(?<=[.!?…؟])\s+")
