@@ -31,8 +31,43 @@ def _chunks(words, fallback_text, max_chars=42, max_seconds=2.6):
              "text": " ".join(x["word"] for x in l).strip()} for l in lines if l]
 
 
+try:                       # Arabic must be shaped + reordered for libass
+    import arabic_reshaper
+    from bidi.algorithm import get_display as _bidi
+except Exception:          # pragma: no cover - optional at runtime
+    arabic_reshaper = None
+    _bidi = None
+
+
+def _shape_rtl(text):
+    """libass lays text out left-to-right; give it visual-order presentation forms."""
+    if arabic_reshaper is None or _bidi is None or not has_arabic(text):
+        return text
+    return _bidi(arabic_reshaper.reshape(text))
+
+
+ARABIC_RANGES = [(0x0600, 0x06FF), (0x0750, 0x077F), (0xFB50, 0xFDFF), (0xFE70, 0xFEFF)]
+
+
+def has_arabic(text):
+    return any(lo <= ord(ch) <= hi for ch in text for lo, hi in ARABIC_RANGES)
+
+
+def pick_font(beats, rules):
+    """Arabic needs a font with real Arabic shaping, or the line reads reversed."""
+    parts = []
+    for b in beats:
+        parts.append(b.get("text", "") or "")
+        parts.extend(w.get("word", "") for w in (b.get("words") or []))
+    text = " ".join(parts)
+    if has_arabic(text):
+        return rules.caption_font_ar or "Noto Sans Arabic"
+    return rules.caption_font
+
+
 def build_ass(beats, rules, out_path):
     W, H = rules.out_w, rules.out_h
+    font = pick_font(beats, rules)
     header = """[Script Info]
 ScriptType: v4.00+
 PlayResX: %d
@@ -47,7 +82,7 @@ Style: Default,%s,%d,&H00FFFFFF,&H000000FF,&H00101010,&H80000000,0,0,0,0,100,100
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
-""" % (W, H, rules.caption_font, rules.caption_size, rules.caption_shadow, rules.caption_margin_v)
+""" % (W, H, font, rules.caption_size, rules.caption_shadow, rules.caption_margin_v)
 
     events = []
     for b in beats:
@@ -60,6 +95,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 lines = [{"start": b["start"], "end": b["end"], "text": txt}]
         for ln in lines:
             text = ln["text"].replace("\n", " ").replace("{", "(").replace("}", ")")
+            text = _shape_rtl(text)
             if not text:
                 continue
             events.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s"
