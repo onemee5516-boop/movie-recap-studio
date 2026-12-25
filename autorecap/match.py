@@ -135,7 +135,11 @@ def build_edl(sentences, scenes, scene_emb, embed_texts, rules, kf_times=None,
         if shot_dur < rules.min_shot and sc["dur"] >= rules.min_shot:
             shot_dur = min(rules.min_shot, rules.max_shot, sc["dur"])
         shot_dur = max(0.25, shot_dur)
+        # The floor is the user's hard rule: a short scene is held on its last
+        # frame until the shot reaches min_shot, never shown shorter.
         freeze = max(0.0, b["dur"] - shot_dur) if rules.freeze_fill else 0.0
+        if rules.freeze_fill and shot_dur + freeze < rules.min_shot:
+            freeze = rules.min_shot - shot_dur
         kfs = (kf_times or {}).get(sc["id"]) or []
         center = kfs[len(kfs) // 2] if kfs else (sc["start"] + sc["end"]) / 2.0
         src_in = min(max(sc["start"], center - shot_dur / 2.0), max(sc["start"], sc["end"] - shot_dur))
