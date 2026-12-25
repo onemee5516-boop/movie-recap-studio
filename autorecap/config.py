@@ -47,6 +47,7 @@ class EditRules:
     # ---- captions ----
     captions: bool = True
     caption_font: str = "DejaVu Sans"
+    caption_font_ar: str = "Noto Sans Arabic"
     caption_size: int = 52
     caption_margin_v: int = 96
     caption_max_chars: int = 42
