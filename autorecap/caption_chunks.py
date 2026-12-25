@@ -5,11 +5,12 @@ them over the finished video in slices, so each libass pass stays small.
 """
 import os
 
-from .captions import _chunks, _ts
+from .captions import _chunks, _ts, _shape_rtl, has_arabic, pick_font
 
 
 def write_chunk_ass(beats, rules, out_path, offset, duration):
     W, H = rules.out_w, rules.out_h
+    font = pick_font(beats, rules)      # Arabic needs a real Arabic font
     head = ("[Script Info]\nScriptType: v4.00+\nPlayResX: %d\nPlayResY: %d\n"
             "WrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
@@ -18,7 +19,7 @@ def write_chunk_ass(beats, rules, out_path, offset, duration):
             "Style: Default,%s,%d,&H00FFFFFF,&H000000FF,&H00101010,&H80000000,0,0,0,0,100,100,"
             "0.4,0,1,3,%d,2,72,72,%d,1\n\n[Events]\n"
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n") % (
-        W, H, rules.caption_font, rules.caption_size, rules.caption_shadow,
+        W, H, font, rules.caption_size, rules.caption_shadow,
         rules.caption_margin_v)
     lines = []
     for b in beats:
@@ -34,6 +35,8 @@ def write_chunk_ass(beats, rules, out_path, offset, duration):
                 continue
             s, e = max(0.0, s), min(duration, e)
             txt = ln["text"].replace("\n", " ").replace("{", "(").replace("}", ")")
+            if has_arabic(txt):
+                txt = _shape_rtl(txt)       # libass lays Arabic out LTR: shape + order it here
             if txt:
                 lines.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s" % (_ts(s), _ts(e), txt))
     with open(out_path, "w", encoding="utf-8") as f:
