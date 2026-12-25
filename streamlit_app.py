@@ -59,7 +59,12 @@ if st.button("Start editing", type="primary", disabled=not (film and narr)):
     def emit(e):
         t = e["type"]
         if t == "stage":
-            bar.progress(min(1.0, e["pct"]), text="%s - %s" % (e["key"], e.get("detail", "")))
+            STAGE_AR = {"probe": "قراءة الملف", "transcribe": "التفريغ",
+                        "scenes": "المشاهد", "embed": "فهم الصور",
+                        "match": "المطابقة", "shots": "اللقطات", "export": "التصدير"}
+            _name = STAGE_AR.get(e["key"], e["key"])
+            _d = e.get("detail", "")
+            bar.progress(min(1.0, e["pct"]), text=(_name + (" · " + _d if _d else "")))
         elif t == "log":
             status.info(e["msg"])
         elif t == "sentences":
