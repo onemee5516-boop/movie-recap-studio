@@ -400,7 +400,7 @@ class Job:
         self._compliance(loud, info)
         self.emit({"type": "final", "url": "/api/download/%s" % self.id,
                    "stats": self.stats, "size_mb": self.stats["out_size_mb"]})
-        self.log("التصدير: %.1f ميجا، %.0f LUFS، ذروة %.1f dBTP" % (
+        self.log("\u2066%s\u2069" % ("التصدير: %.1f ميجا، %.0f LUFS، ذروة %.1f dBTP" % (
             self.stats["out_size_mb"], self.stats["lufs"] or 0, self.stats["true_peak"] or 0))
         self.progress("export", 1.0, "جاهز")
 
