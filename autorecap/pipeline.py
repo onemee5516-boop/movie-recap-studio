@@ -42,7 +42,7 @@ def film_key(path):
 
 class Job:
     def __init__(self, job_id, film, narration, music, workdir, outdir, rules=None,
-                 emit=None, cache_root=None):
+                 emit=None, cache_root=None, sentences=None):
         self.id = job_id
         self.film = film
         self.narration = narration
@@ -61,6 +61,7 @@ class Job:
         self.final_path = None
         self.should_cancel = lambda: False
         self.sentences = []
+        self.sentences_override = sentences
         self.scenes = []
         self.edl = []
         self.beats = []
@@ -96,10 +97,21 @@ class Job:
         os.replace(tmp, p)
 
     # ---------- stages ----------
-    def run(self):
+    def run(self, stop_after=None):
         try:
             self._probe()
-            self._transcribe()
+            if self.sentences_override:
+                self.sentences = [dict(x) for x in self.sentences_override]
+                self.emit({"type": "sentences", "items": [
+                    {"i": i, "start": x["start"], "end": x["end"], "text": x["text"]}
+                    for i, x in enumerate(self.sentences)]})
+                self.progress("transcribe", 1.0, "%d sentence (edited)" % len(self.sentences))
+                self.log("used edited text: %d sentences" % len(self.sentences))
+            else:
+                self._transcribe()
+            if stop_after == "transcribe":
+                self.emit({"type": "sentences_ready", "count": len(self.sentences)})
+                return True
             self._scenes()
             self._embed()
             self._match()
