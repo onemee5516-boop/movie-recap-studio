@@ -444,7 +444,11 @@ class Job:
     def _caption_stage(self, base_out):
         """Captions are a separate post-process, run in its own process."""
         import subprocess
+        from .captions import pick_font
+        from .render import fonts_dir, arabic_font_dir
         self.progress("export", 0.7, "caption stage - chunked")
+        self.emit({"type": "log", "msg": "captions: font=%s fontsdir=%s ar_dir=%s" % (
+            pick_font(self.sentences, self.rules), fonts_dir(), arabic_font_dir() or "none")})
         args_path = os.path.join(self.workdir, "captions_args.json")
         cap_video = os.path.join(self.workdir, "captioned_video.mp4")
         final = os.path.join(self.outdir, "recap_%s_captions.mp4" % self.id)
@@ -460,7 +464,18 @@ class Job:
         proc = subprocess.run([sys.executable, "-m", "autorecap.render_worker", args_path],
                               capture_output=True, text=True, env=env)
         if proc.returncode != 0:
-            self.emit({"type": "log", "msg": "caption burn failed - base video kept"})
+            err = " | ".join((proc.stderr or "").strip().splitlines()[-8:])[-900:]
+            self.emit({"type": "log", "msg": "caption burn failed - base video kept: " + err})
+            self.stats["captions_failed"] = True
+            self.emit({"type": "error", "stage": "captions",
+                       "message": "حرق الكابشن فشل، الفيديو اتصدّر من غير كابشن", "trace": err})
+            return base_out
+        if not os.path.exists(final) or os.path.getsize(final) < 100000:
+            err = "caption worker produced no usable file: " + (proc.stdout or "")[-400:]
+            self.emit({"type": "log", "msg": err})
+            self.stats["captions_failed"] = True
+            self.emit({"type": "error", "stage": "captions",
+                       "message": "حرق الكابشن مطلعش ملف صالح", "trace": err})
             return base_out
         self.final_path = final
         return final
