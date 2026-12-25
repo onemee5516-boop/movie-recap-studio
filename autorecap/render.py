@@ -112,10 +112,33 @@ def normalise_audio(premix, rules, workdir, tries=3):
     return cur, media.measure_loudness(cur)
 
 
+AR_FONT_DIRS = ("/usr/share/fonts/truetype/noto", "/usr/share/fonts/noto",
+                "/usr/share/fonts/truetype/noto-extra",
+                "/usr/share/fonts/truetype/noto-arabic", "/usr/share/fonts/opentype/noto",
+                "/usr/share/fonts/truetype/kacst", "/usr/share/fonts/truetype/amiri",
+                "/Library/Fonts")
+
+
+def arabic_font_dir():
+    """Directory that actually holds a font with Arabic glyphs, or ''."""
+    for d in AR_FONT_DIRS + ("/usr/share/fonts/truetype/dejavu", "/usr/share/fonts"):
+        if not os.path.isdir(d):
+            continue
+        for root, _dirs, files in os.walk(d):
+            if any(f.lower().endswith((".ttf", ".otf")) and "arabic" in f.lower()
+                   or "kacst" in f.lower() or "amiri" in f.lower() for f in files):
+                return root
+    return ""
+
+
 def fonts_dir():
+    """One font directory for libass: prefer one that carries Arabic glyphs."""
     env = os.environ.get("AUTORECAP_FONTS")
     if env and os.path.isdir(env):
         return env
+    ar = arabic_font_dir()
+    if ar:
+        return ar
     for d in ("/usr/share/fonts/truetype/dejavu", "/usr/share/fonts/truetype",
               "/usr/share/fonts", "C:/Windows/Fonts", "/System/Library/Fonts"):
         if os.path.isdir(d):
