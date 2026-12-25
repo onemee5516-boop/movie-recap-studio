@@ -123,7 +123,12 @@ if st.session_state["sents"] is None:
 
         job = Job("cloud", fpath, npath, None, work, outdir, rules=build_rules(),
                   emit=emit, cache_root=os.path.join(work, "cache"))
-        if job.run(stop_after="transcribe") and job.sentences:
+        try:
+            job._probe()
+            job._transcribe()
+        except Exception as ex:
+            job.error = str(ex)
+        if job.sentences:
             st.session_state["sents"] = job.sentences
             st.rerun()
         else:
@@ -215,7 +220,9 @@ if st.session_state["sents"]:
 
         job = Job("cloud", paths["film"], paths["narr"], None, paths["work"],
                   paths["outdir"], rules=build_rules(), emit=emit,
-                  cache_root=os.path.join(paths["work"], "cache"), sentences=sents)
+                  cache_root=os.path.join(paths["work"], "cache"))
+        job.sentences = sents           # edited text replaces the transcript
+        job._transcribe = lambda: None  # never re-transcribe over the edit
         ok = job.run()
         if ok and job.final_path and os.path.exists(job.final_path):
             st.success("Done - %.1f MB" % (os.path.getsize(job.final_path) / 1e6))
