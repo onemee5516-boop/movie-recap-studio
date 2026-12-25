@@ -1,2 +1,3 @@
 ffmpeg
 libgl1
+fonts-noto-core
