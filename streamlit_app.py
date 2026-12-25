@@ -30,13 +30,15 @@ st.caption("Movie-recap auto editor: narration + film -> meaning-matched shots +
 
 # model -> (label shown in the picker, one line about speed and accuracy)
 MODELS = {
-    "small": "small - \u0627\u0644\u0627\u0641\u062a\u0631\u0627\u0636\u064a: \u0633\u0631\u064a\u0639 ("
-             "\u0646\u0635\u0641 \u0648\u0642\u062a medium \u062a\u0642\u0631\u064a\u0628\u064b\u0627)"
-             "\u060c \u062f\u0642\u0629 \u062c\u064a\u062f\u0629 \u0644\u0644\u0639\u0631\u0628\u064a",
-    "medium": "medium - \u0623\u0639\u0644\u0649 \u062f\u0642\u0629\u060c \u0623\u0628\u0637\u0623 ("
-              "\u0636\u0639\u0641 \u0648\u0642\u062a small \u062a\u0642\u0631\u064a\u0628\u064b\u0627)",
-    "base": "base - \u0627\u0644\u0623\u0633\u0631\u0639\u060c \u0623\u0642\u0644 \u062f\u0642\u0629 "
-            "(\u0644\u0644\u062a\u062c\u0631\u0628\u0629 \u0627\u0644\u0633\u0631\u064a\u0639\u0629)",
+    "base": "base - الافتراضي: أسرع "
+            "وأخف على الذاكرة، "
+            "دقة أقل شوية "
+            "(تصلّحها من خانة "
+            "التعديل)",
+    "small": "small - دقة أعلى، أبطأ، "
+             "ومحتاج ذاكرة أكتر",
+    "medium": "medium - أعلى دقة، الأبطأ، "
+              "ومحتاج ذاكرة أكتر",
 }
 
 with st.sidebar:
@@ -48,7 +50,16 @@ with st.sidebar:
         list(MODELS.keys()), index=0,
         format_func=lambda k: MODELS[k])
     st.caption("\u0627\u0644\u0623\u062f\u0642 \u0623\u0628\u0637\u0623: medium \u062b\u0645 small "
-               "\u062b\u0645 base.")
+               "\u062b\u0645 base. \u0627\u0644\u0645\u0648\u062f\u064a\u0644\u0627\u062a "
+               "\u0627\u0644\u0623\u0643\u0628\u0631 \u0628\u062a\u0627\u062e\u062f "
+               "\u0630\u0627\u0643\u0631\u0629 \u0623\u0643\u062a\u0631 "
+               "\u0648\u0645\u0645\u0643\u0646 \u062a\u0628\u0637\u0651\u0623 "
+               "\u0627\u0644\u062a\u0637\u0628\u064a\u0642.")
+    if whisper_model != "base":
+        st.warning("\u0627\u0644\u0645\u0648\u062f\u064a\u0644 \u062f\u0647 \u0645\u062d\u062a\u0627\u062c "
+                   "\u0630\u0627\u0643\u0631\u0629 \u0623\u0643\u062a\u0631 \u0648\u0645\u0645\u0643\u0646 "
+                   "\u064a\u0641\u0634\u0644 \u0639\u0644\u0649 \u0627\u0644\u0641\u0631\u064a "
+                   "\u062a\u064a\u0631.")
     out_h = st.selectbox("Export height", [1080, 720], index=0)
     captions_on = st.checkbox(
         "\u062d\u0631\u0642 \u0627\u0644\u0643\u0627\u0628\u0634\u0646 (\u0627\u062e\u062a\u064a\u0627\u0631\u064a)",
