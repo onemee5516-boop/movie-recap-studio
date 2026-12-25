@@ -171,8 +171,8 @@ def edl_stats(edl, sentences):
         "shots": shots,
         "cuts_per_min": round(shots / dur_min, 1),
         "avg_shot_s": round(sum(e["shot_dur"] for e in edl) / max(1, shots), 2),
-        "min_shot_s": round(min((e["shot_dur"] for e in edl), default=0), 2),
-        "in_range_pct": round(100.0 * sum(1 for e in edl if 2.0 - 1e-6 <= e["shot_dur"] <= 2.5 + 1e-6)
+        "min_shot_s": round(min((e["shot_dur"] + e["freeze"] for e in edl), default=0), 2),
+        "in_range_pct": round(100.0 * sum(1 for e in edl if 2.0 - 1e-6 <= (e["shot_dur"] + e["freeze"]) <= 2.5 + 1e-6)
                               / max(1, shots), 1),
         "over_cap": sum(1 for e in edl if e["shot_dur"] > 2.5 + 1e-6),
         "max_shot_s": round(max((e["shot_dur"] for e in edl), default=0), 2),
