@@ -96,9 +96,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 lines = [{"start": b["start"], "end": b["end"], "text": txt}]
         for ln in lines:
             text = ln["text"].replace("\n", " ").replace("{", "(").replace("}", ")")
-            if has_arabic(text):
-                # shape + order for LTR-only layout, then pin the direction with
-                # an LTR embedding so a bidi-aware libass does not reverse it again
+            if has_arabic(text) and os.environ.get("AUTORECAP_PREBIDI") == "1":
+                # only for libass builds without bidi (old local ffmpeg builds):
+                # shape + reorder here, then pin the direction with an embedding
                 text = "\u202a" + _shape_rtl(text) + "\u202c"
             if not text:
                 continue
