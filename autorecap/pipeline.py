@@ -179,6 +179,8 @@ class Job:
         self.emit({"type": "sentences", "items": [
             {"i": i, "start": s["start"], "end": s["end"], "text": s["text"]}
             for i, s in enumerate(self.sentences)], "language": data.get("language")})
+        import gc
+        gc.collect()
         self.progress("transcribe", 1.0, "%d جملة" % len(self.sentences))
         self.log("التفريغ: %d جملة، لغة %s" % (len(self.sentences), data.get("language")))
 
