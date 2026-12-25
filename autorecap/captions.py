@@ -39,6 +39,7 @@ except Exception:          # pragma: no cover - optional at runtime
     _bidi = None
 
 
+
 def _shape_rtl(text):
     """libass lays text out left-to-right; give it visual-order presentation forms."""
     if arabic_reshaper is None or _bidi is None or not has_arabic(text):
@@ -95,7 +96,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 lines = [{"start": b["start"], "end": b["end"], "text": txt}]
         for ln in lines:
             text = ln["text"].replace("\n", " ").replace("{", "(").replace("}", ")")
-            text = _shape_rtl(text)
+            if has_arabic(text):
+                # shape + order for LTR-only layout, then pin the direction with
+                # an LTR embedding so a bidi-aware libass does not reverse it again
+                text = "\u202a" + _shape_rtl(text) + "\u202c"
             if not text:
                 continue
             events.append("Dialogue: 0,%s,%s,Default,,0,0,0,,%s"
