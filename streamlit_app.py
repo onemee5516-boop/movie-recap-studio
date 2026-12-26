@@ -32,7 +32,7 @@ if not st.session_state.get("_auth_ok"):
     st.caption("التطبيق خاص - اكتب كلمة السر للدخول.")
     _pw_try = st.text_input("كلمة السر", type="password")
     if st.button("دخول", type="primary"):
-        if _pw_try == _pw_expected:
+        if _pw_try.strip() == _pw_expected.strip():
             st.session_state["_auth_ok"] = True
             st.rerun()
         else:
