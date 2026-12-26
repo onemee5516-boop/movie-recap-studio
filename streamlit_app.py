@@ -313,8 +313,7 @@ def fetch_url(url, dest, label, bar=None):
 st.subheader("مشروع جديد")
 mode = st.radio("النص", ["أرفع ملف صوتي (التوقيت من الصوت)",
                          "ألصق السكربت وأنا أظبط التوقيت",
-                         "أرفع ملف SRT/VTT بالتوقيت",
-                         "أحط لينك (Drive أو مباشر)"],
+                         "أرفع ملف SRT/VTT بالتوقيت"],
                 horizontal=True, index=0)
 script_text = ""
 subs_text = ""
@@ -350,14 +349,17 @@ if mode.startswith("ألصق"):
         st.caption("لازم ترفع ملف التعليق الصوتي كمان - التوقيت بيجي منه، والكلام "
                    "من السكربت بتاعك.")
 
+film_src = st.radio("الفيلم", ["أرفع الفيلم من الجهاز", "لينك درايف / لينك مباشر"],
+                    horizontal=True, index=0)
+link_mode = film_src.startswith("لينك")
 film = None
 narr = None
 film_url = ""
 narr_url = ""
 subs_url = ""
-if mode.startswith("أحط لينك"):
+if link_mode:
     st.caption("حط لينك الفيلم من Google Drive (Share → Anyone with the link) أو أي لينك "
-               "تحميل مباشر. التطبيق هو اللي هيسحب الملف، مش تليفونك.")
+               "تحميل مباشر. التطبيق هو اللي بيسحب الملف، مش تليفونك.")
     film_url = st.text_input("لينك الفيلم", placeholder="https://drive.google.com/file/d/...")
     narr_url = st.text_input("لينك ملف الصوت (اختياري - لو فاضي هستخدم صوت الفيلم)")
     subs_url = st.text_input("لينك ملف SRT/VTT (اختياري)")
@@ -388,7 +390,7 @@ fix(); setTimeout(fix, 600); setTimeout(fix, 1800); setTimeout(fix, 3500);
 </script>
 """, height=0)
 
-if mode.startswith("أحط لينك"):
+if link_mode:
     ready = bool(film_url.strip())
 else:
     ready = bool(film and narr and
@@ -408,7 +410,7 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     job_id = "job_%d" % int(time.time())
     work = tempfile.mkdtemp(prefix="arc_work_")
     outdir = tempfile.mkdtemp(prefix="arc_out_")
-    if mode.startswith("أحط لينك"):
+    if link_mode:
         bar = st.progress(0.0, text="سحب الملفات من اللينك...")
         fpath, fsec, fmb = fetch_url(film_url, os.path.join(work, "input_film"),
                                      "الفيلم", bar=bar)
@@ -438,7 +440,7 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
         film_name = film.name
     runner.write(job_id, film=fpath, narr=npath, workdir=work, outdir=outdir,
                  rules=rules.to_dict(), status="queued", phase="transcribe",
-                 film_name=film_name, narr_name=(film_name if mode.startswith("أحط لينك") else narr.name),
+                 film_name=film_name, narr_name=(film_name if link_mode else narr.name),
                  script_text=script_text.strip() if script_text else "",
                  subs_text=subs_text.strip() if subs_text else "")
     runner.start(job_id, "transcribe")
