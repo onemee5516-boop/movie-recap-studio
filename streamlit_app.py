@@ -2,7 +2,7 @@
 
 The montage runs in a background thread with its state on disk, so closing the
 browser tab does not stop it: reopening the page reads the state and shows the
-live progress, with stop / resume buttons.
+live progress, with stop / resume buttons. Projects are kept on disk too.
 """
 import gc
 import os
@@ -28,7 +28,7 @@ STAGE_AR = {
     "export": "التصدير",
 }
 STATUS_AR = {
-    "queued": "في الانتظار",
+    "queued": "بيبدأ",
     "running": "شغال دلوقتي",
     "stopping": "بيوقف...",
     "stopped": "متوقف",
@@ -36,13 +36,12 @@ STATUS_AR = {
     "done": "خلص",
     "error": "حصل خطأ",
 }
-
 MODELS = {
-    "base": "base - الافتراضي: أسرع وأخف على الذاكرة، دقة أقل شوية "
-            "(تصلّحها من خانة التعديل)",
+    "base": "base - أسرع وأخف على الذاكرة، دقة أقل",
     "small": "small - دقة أعلى، أبطأ، ومحتاج ذاكرة أكثر",
     "medium": "medium - أعلى دقة، الأبطأ، ومحتاج ذاكرة أكثر",
 }
+LANGS = {"ar": "عربي", "en": "إنجليزي", "": "تلقائي"}
 
 
 def save(upload, suffix):
@@ -58,10 +57,58 @@ def human(sec):
     return "%d:%02d" % (sec // 60, sec % 60)
 
 
+def open_project(job_id):
+    st.session_state["current"] = job_id
+    st.rerun()
+
+
 st.title("AutoRecap Studio")
 st.caption("Movie-recap auto editor: narration + film -> meaning-matched shots + finished MP4")
 
-job = runner.latest_job()
+if "current" not in st.session_state:
+    latest = runner.latest_job()
+    st.session_state["current"] = latest["id"] if latest else None
+
+# ---------------- sidebar: settings + projects ----------------
+with st.sidebar:
+    st.header("Settings")
+    max_shot = st.slider("Max shot length (s)", 1.5, 2.5, 2.5, 0.1)
+    min_shot = st.slider("Min shot length (s)", 1.0, 2.5, 2.0, 0.1)
+    lang = st.selectbox("لغة التعليق", list(LANGS.keys()),
+                        format_func=lambda k: LANGS[k], index=0)
+    whisper_model = st.selectbox("موديل التفريغ", list(MODELS.keys()), index=0,
+                                 format_func=lambda k: MODELS[k])
+    st.caption("لو الكلام مش مفهوم كفاية: جرّب small، أو الصح إنك تلصق السكربت "
+               "وتخلي التطبيق يظبط التوقيت منه.")
+    if whisper_model != "base":
+        st.warning("الموديل ده محتاج ذاكرة أكثر وممكن يفشل على الفري تير.")
+    out_h = st.selectbox("Export height", [1080, 720], index=0)
+    captions_on = st.checkbox("حرق الكابشن (اختياري)", value=True,
+                              help="مرحلة منفصلة بعد المونتاج: تحرق النص على الفيديو.")
+
+    st.divider()
+    st.subheader("المشاريع")
+    projects = runner.list_projects()
+    if not projects:
+        st.caption("لسه مفيش مشاريع.")
+    for p in projects[:20]:
+        stt = STATUS_AR.get(p.get("status", ""), p.get("status", ""))
+        name = p.get("film_name") or p.get("id")
+        c1, c2 = st.columns([3, 1])
+        label = "%s\n%s · %s" % (name[:26], stt,
+                                 time.strftime("%m-%d %H:%M",
+                                               time.localtime(p.get("created", 0))))
+        if c1.button(label, key="open_%s" % p["id"]):
+            open_project(p["id"])
+        if c2.button("حذف", key="del_%s" % p["id"]):
+            runner.request_cancel(p["id"])
+            runner.clear_job(p["id"])
+            if st.session_state.get("current") == p["id"]:
+                st.session_state["current"] = None
+            st.rerun()
+
+job_id = st.session_state.get("current")
+job = runner.read(job_id) if job_id else None
 if job and runner.is_stale(job):
     runner.write(job["id"], status="stopped", stale=True,
                  last_log="الجلسة اللي كانت شغالة اتقفلت - تقدر تستكمل من آخر مرحلة")
@@ -79,8 +126,9 @@ if job:
     st.subheader("الحالة: " + STATUS_AR.get(status, status))
     if status in ("running", "stopping", "queued"):
         stage = STAGE_AR.get(job.get("stage", ""), job.get("stage", ""))
-        st.progress(min(1.0, pct), text="%s · %.0f%% · %s" % (
-            phase == "transcribe" and "التفريغ" or stage, pct * 100, human(elapsed)))
+        label = "التفريغ" if phase == "transcribe" else stage
+        st.progress(min(1.0, pct), text="%s · %.0f%% · %s" % (label, pct * 100,
+                                                             human(elapsed)))
         bits = []
         if job.get("scenes"):
             bits.append("%d مشهد" % job["scenes"])
@@ -100,13 +148,12 @@ if job:
     elif status == "error":
         st.error(job.get("error") or "حصل خطأ")
 
-    # ---------------- actions ----------------
     a1, a2, a3, a4 = st.columns([1, 1, 1, 1])
     if status in ("running", "stopping"):
         if a1.button("إيقاف", type="primary", disabled=status == "stopping"):
             runner.request_cancel(job["id"])
             st.rerun()
-    if status in ("stopped", "error") or (status == "running" and job.get("stale")):
+    if status in ("stopped", "error"):
         if a1.button("استكمال المونتاج", type="primary"):
             runner.start(job["id"], "montage")
             st.rerun()
@@ -116,22 +163,22 @@ if job:
             with open(fp, "rb") as f:
                 a1.download_button("تنزيل الفيديو", f, file_name="recap.mp4",
                                    mime="video/mp4")
-    if a4.button("مسح وابدأ من جديد"):
-        runner.request_cancel(job["id"])
-        runner.clear_job(job["id"])
+    if a4.button("مشروع جديد"):
+        st.session_state["current"] = None
         st.rerun()
 
     if status == "done" and job.get("stats"):
         with st.expander("أرقام الرن"):
             st.json(job["stats"])
 
-    # ---------------- text editor (ready or stopped) ----------------
     if status in ("ready", "stopped"):
         items = runner.load_sentences(job["id"]) or []
         if items:
             st.subheader("تعديل النص")
             st.caption("صلّح أي كلمة غلط - التوقيتات بتفضل زي ما هي، والكابشن بيتولّد "
                        "من النص المعدّل.")
+            if job.get("used_script"):
+                st.caption("النص جاي من السكربت اللي لصقته، والتوقيت من الصوت.")
             table = pd.DataFrame([{"#": i + 1, "start": round(float(s["start"]), 2),
                                    "end": round(float(s["end"]), 2), "text": s["text"]}
                                   for i, s in enumerate(items)])
@@ -161,34 +208,36 @@ if job:
     if status in ("running", "stopping", "queued"):
         time.sleep(2)
         st.rerun()
-
     st.stop()
 
-# ---------------- new job form ----------------
-with st.sidebar:
-    st.header("Settings")
-    max_shot = st.slider("Max shot length (s)", 1.5, 2.5, 2.5, 0.1)
-    min_shot = st.slider("Min shot length (s)", 1.0, 2.5, 2.0, 0.1)
-    whisper_model = st.selectbox("موديل التفريغ", list(MODELS.keys()), index=0,
-                                 format_func=lambda k: MODELS[k])
-    st.caption("الأدق أبطأ: medium ثم small ثم base. الموديلات الأكبر بتاخد ذاكرة "
-               "أكثر وممكن تبطّأ التطبيق.")
-    if whisper_model != "base":
-        st.warning("الموديل ده محتاج ذاكرة أكثر وممكن يفشل على الفري تير.")
-    out_h = st.selectbox("Export height", [1080, 720], index=0)
-    captions_on = st.checkbox("حرق الكابشن (اختياري)", value=True,
-                              help="مرحلة منفصلة بعد المونتاج: تحرق النص على الفيديو.")
-    st.caption("Uploaded files are deleted from the server after export.")
+# ---------------- new project ----------------
+st.subheader("مشروع جديد")
+mode = st.radio("النص", ["أرفع ملف صوتي (التوقيت من الصوت)",
+                         "ألصق السكربت وأنا أظبط التوقيت"],
+                horizontal=True, index=0)
+script_text = ""
+if mode.startswith("ألصق"):
+    script_text = st.text_area("السكربت", height=220,
+                               placeholder="الصق نص التعليق هنا. كل جملة في سطر أو "
+                                           "منقّطة - التطبيق هيطابقها مع الصوت وياخد "
+                                           "التوقيت منه.")
+    st.caption("لازم ترفع ملف التعليق الصوتي كمان - التوقيت بيجي منه، والكلام من "
+               "السكربت بتاعك.")
 
 film = st.file_uploader("Film file", type=["mp4", "mkv", "mov", "avi", "webm"])
 narr = st.file_uploader("Narration audio", type=["wav", "mp3", "m4a", "aac", "ogg"])
+if film or narr:
+    st.caption("الرفع بيتم على سيرفر Streamlit مباشرة - الملفات الكبيرة بتاخد وقت "
+               "على حسب سرعة النت.")
 
-if st.button("١. تفريغ النص", type="primary", disabled=not (film and narr)):
+ready = bool(film and narr and (not mode.startswith("ألصق") or script_text.strip()))
+if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     rules = EditRules()
     rules.max_shot = float(max_shot)
     rules.min_shot = float(min_shot)
     rules.target_shot = (rules.min_shot + rules.max_shot) / 2.0
     rules.whisper_model = whisper_model
+    rules.whisper_language = lang
     rules.captions = bool(captions_on)
     if out_h == 720:
         rules.out_w, rules.out_h = 1280, 720
@@ -200,7 +249,9 @@ if st.button("١. تفريغ النص", type="primary", disabled=not (film and n
     npath = save(narr, os.path.splitext(narr.name)[1] or ".wav")
     runner.write(job_id, film=fpath, narr=npath, workdir=work, outdir=outdir,
                  rules=rules.to_dict(), status="queued", phase="transcribe",
-                 film_name=film.name, narr_name=narr.name)
+                 film_name=film.name, narr_name=narr.name,
+                 script_text=script_text.strip() if script_text else "")
     runner.start(job_id, "transcribe")
+    st.session_state["current"] = job_id
     gc.collect()
     st.rerun()
