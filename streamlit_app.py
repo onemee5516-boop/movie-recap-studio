@@ -361,10 +361,9 @@ if link_mode:
     st.caption("حط لينك الفيلم من Google Drive (Share → Anyone with the link) أو أي لينك "
                "تحميل مباشر. التطبيق هو اللي بيسحب الملف، مش تليفونك.")
     film_url = st.text_input("لينك الفيلم", placeholder="https://drive.google.com/file/d/...")
-    st.caption("التعليق الصوتي هياخده من الفيلم نفسه، والنص من اختيار «النص» فوق.")
 else:
     film = st.file_uploader("Film file", type=["mp4", "mkv", "mov", "avi", "webm"])
-    narr = st.file_uploader("Narration audio", type=["wav", "mp3", "m4a", "aac", "ogg"])
+narr = st.file_uploader("Narration audio", type=["wav", "mp3", "m4a", "aac", "ogg"])
 if film or narr:
     st.caption("الرفع بيتم على سيرفر Streamlit مباشرة - الملفات الكبيرة بتاخد وقت "
                "على حسب سرعة النت.")
@@ -390,7 +389,7 @@ fix(); setTimeout(fix, 600); setTimeout(fix, 1800); setTimeout(fix, 3500);
 """, height=0)
 
 if link_mode:
-    ready = bool(film_url.strip())
+    ready = bool(film_url.strip() and narr)
 else:
     ready = bool(film and narr and
                  (not mode.startswith("ألصق") or script_text.strip() or subs_text.strip()) and
@@ -414,7 +413,7 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
         fpath, fsec, fmb = fetch_url(film_url, os.path.join(work, "input_film"),
                                      "الفيلم", bar=bar)
         film_name = os.path.basename(fpath)
-        npath = fpath
+        npath = save(narr, os.path.splitext(narr.name)[1] or ".wav")
         st.caption("الفيلم %.1f ميجا في %.1f ثانية" % (fmb, fsec))
         if subs_url.strip():
             spath, _s, _m = fetch_url(subs_url, os.path.join(work, "input_subs"), "التوقيت", bar=bar)
@@ -433,7 +432,7 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
         film_name = film.name
     runner.write(job_id, film=fpath, narr=npath, workdir=work, outdir=outdir,
                  rules=rules.to_dict(), status="queued", phase="transcribe",
-                 film_name=film_name, narr_name=(film_name if link_mode else narr.name),
+                 film_name=film_name, narr_name=narr.name,
                  script_text=script_text.strip() if script_text else "",
                  subs_text=subs_text.strip() if subs_text else "")
     runner.start(job_id, "transcribe")
