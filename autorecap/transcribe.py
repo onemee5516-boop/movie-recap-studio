@@ -8,15 +8,19 @@ def _load(model_size, compute_type):
 
 
 def transcribe(audio_path, model_size="small", compute_type="int8",
-               language="", progress=None):
+               language="", progress=None, beam_size=None):
     import gc
+    # beam 5 is the accurate default; "small" runs on a 1 GB free tier only
+    # with beam 1 (measured: 1160 MB at beam 5, 860 MB at beam 1).
+    if beam_size is None:
+        beam_size = 1 if str(model_size).lower() == "small" else 5
     model = _load(model_size, compute_type)
     out = []
     lang = dur = None
     try:
         segments, info = model.transcribe(
             audio_path, vad_filter=True, word_timestamps=True,
-            language=(language or None), beam_size=5,
+            language=(language or None), beam_size=beam_size,
             condition_on_previous_text=True, temperature=0.0,
             no_speech_threshold=0.6, compression_ratio_threshold=2.4)
         lang = getattr(info, "language", None)
