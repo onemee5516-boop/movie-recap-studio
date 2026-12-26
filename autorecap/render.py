@@ -155,7 +155,12 @@ def build_final(parts, narration_path, music_path, rules, workdir, out_path, bea
     mastered, measured = normalise_audio(premix, rules, workdir)
     vf = []
     if rules.captions and beats:
-        build_ass(beats, rules, os.path.join(workdir, "captions.ass"))
+        # burn captions in this same pass: one ass for the whole timeline,
+        # formatted by the same code the chunked caption stage used.
+        from .caption_chunks import write_chunk_ass
+        _total = total_duration or max([float(b.get("end") or 0.0) for b in beats] or [0.0])
+        write_chunk_ass(beats, rules, os.path.join(workdir, "captions.ass"),
+                        0.0, max(1.0, _total))
         fd = fonts_dir()
         vf.append("ass=captions.ass" + (":fontsdir=%s" % fd if fd else ""))
     vf.append("fps=%d" % rules.fps)
@@ -164,7 +169,7 @@ def build_final(parts, narration_path, music_path, rules, workdir, out_path, bea
            "-i", "concat.mp4", "-i", os.path.abspath(mastered),
            "-filter_complex", "[0:v]%s[vout]" % ",".join(vf),
            "-map", "[vout]", "-map", "1:a:0",
-           "-c:v", "libx264", "-preset", rules.preset, "-threads", "2", "-filter_complex_threads", "1", "-b:v", rules.video_bitrate,
+           "-c:v", "libx264", "-preset", rules.preset, "-b:v", rules.video_bitrate,
            "-maxrate", "20M", "-bufsize", "32M", "-r", str(rules.fps),
            "-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.1",
            "-c:a", "aac", "-b:a", rules.audio_bitrate, "-ar", str(rules.audio_sr),
