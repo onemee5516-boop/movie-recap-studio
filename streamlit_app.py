@@ -6,6 +6,7 @@ live progress, with stop / resume buttons. Projects are kept on disk too.
 """
 import gc
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -243,11 +244,77 @@ if job:
         st.rerun()
     st.stop()
 
+
+# ---- pull a file from a link (Google Drive / Dropbox / any direct URL) ----
+def direct_url(url):
+    """Turn a share link into a direct download link where we can."""
+    u = (url or "").strip()
+    m = re.search(r"drive\.google\.com/(?:file/d/|open\?id=|uc\?id=|uc\?export=download&id=)([A-Za-z0-9_-]{10,})", u)
+    if m:
+        return "https://drive.google.com/uc?export=download&id=" + m.group(1)
+    if "dropbox.com" in u:
+        if "dl=0" in u:
+            return u.replace("dl=0", "dl=1")
+        if "dl=1" not in u:
+            return u + ("&" if "?" in u else "?") + "dl=1"
+    return u
+
+
+def fetch_url(url, dest, label, bar=None):
+    """Download a URL server-side; returns (path, seconds, megabytes)."""
+    import time as _t
+    import urllib.request
+    import http.cookiejar
+    u = direct_url(url)
+    cj = http.cookiejar.CookieJar()
+    op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    op.addheaders = [("User-Agent", "Mozilla/5.0 (compatible; AutoRecap/1.0)")]
+    t0 = _t.time()
+
+    def _open(target):
+        return op.open(target, timeout=120)
+
+    r = _open(u)
+    head = r.read(2048)
+    ctype = (r.headers.get("Content-Type") or "").lower()
+    if "text/html" in ctype:
+        body = head + r.read()
+        m = re.search(rb"confirm=([0-9A-Za-z_-]+)", body) or \
+            re.search(rb'name="confirm"\s+value="([^"]+)"', body)
+        if m:
+            tok = m.group(1).decode()
+            sep = "&" if "?" in u else "?"
+            r = _open(u + sep + "confirm=" + tok)
+            head = r.read(2048)
+        else:
+            raise RuntimeError("اللينك رجّع صفحة ويب مش ملف - لازم يكون لينك تحميل مباشر")
+    total = int(r.headers.get("Content-Length") or 0)
+    got = len(head)
+    with open(dest, "wb") as f:
+        f.write(head)
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            f.write(chunk)
+            got += len(chunk)
+            if bar is not None and total:
+                bar.progress(min(1.0, got / total),
+                             text="%s · %.0f / %.0f ميجا" % (label, got / 1e6, total / 1e6))
+    r.close()
+    secs = _t.time() - t0
+    mb = got / 1e6
+    if bar is not None:
+        bar.progress(1.0, text="%s · %.1f ميجا في %.1f ثانية" % (label, mb, secs))
+    return dest, secs, mb
+
+
 # ---------------- new project ----------------
 st.subheader("مشروع جديد")
 mode = st.radio("النص", ["أرفع ملف صوتي (التوقيت من الصوت)",
                          "ألصق السكربت وأنا أظبط التوقيت",
-                         "أرفع ملف SRT/VTT بالتوقيت"],
+                         "أرفع ملف SRT/VTT بالتوقيت",
+                         "أحط لينك (Drive أو مباشر)"],
                 horizontal=True, index=0)
 script_text = ""
 subs_text = ""
@@ -283,8 +350,20 @@ if mode.startswith("ألصق"):
         st.caption("لازم ترفع ملف التعليق الصوتي كمان - التوقيت بيجي منه، والكلام "
                    "من السكربت بتاعك.")
 
-film = st.file_uploader("Film file", type=["mp4", "mkv", "mov", "avi", "webm"])
-narr = st.file_uploader("Narration audio", type=["wav", "mp3", "m4a", "aac", "ogg"])
+film = None
+narr = None
+film_url = ""
+narr_url = ""
+subs_url = ""
+if mode.startswith("أحط لينك"):
+    st.caption("حط لينك الفيلم من Google Drive (Share → Anyone with the link) أو أي لينك "
+               "تحميل مباشر. التطبيق هو اللي هيسحب الملف، مش تليفونك.")
+    film_url = st.text_input("لينك الفيلم", placeholder="https://drive.google.com/file/d/...")
+    narr_url = st.text_input("لينك ملف الصوت (اختياري - لو فاضي هستخدم صوت الفيلم)")
+    subs_url = st.text_input("لينك ملف SRT/VTT (اختياري)")
+else:
+    film = st.file_uploader("Film file", type=["mp4", "mkv", "mov", "avi", "webm"])
+    narr = st.file_uploader("Narration audio", type=["wav", "mp3", "m4a", "aac", "ogg"])
 if film or narr:
     st.caption("الرفع بيتم على سيرفر Streamlit مباشرة - الملفات الكبيرة بتاخد وقت "
                "على حسب سرعة النت.")
@@ -309,9 +388,12 @@ fix(); setTimeout(fix, 600); setTimeout(fix, 1800); setTimeout(fix, 3500);
 </script>
 """, height=0)
 
-ready = bool(film and narr and
-             (not mode.startswith("ألصق") or script_text.strip() or subs_text.strip()) and
-             (not mode.startswith("أرفع ملف SRT") or subs_text.strip()))
+if mode.startswith("أحط لينك"):
+    ready = bool(film_url.strip())
+else:
+    ready = bool(film and narr and
+                 (not mode.startswith("ألصق") or script_text.strip() or subs_text.strip()) and
+                 (not mode.startswith("أرفع ملف SRT") or subs_text.strip()))
 if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     rules = EditRules()
     rules.max_shot = float(max_shot)
@@ -326,11 +408,37 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     job_id = "job_%d" % int(time.time())
     work = tempfile.mkdtemp(prefix="arc_work_")
     outdir = tempfile.mkdtemp(prefix="arc_out_")
-    fpath = save(film, os.path.splitext(film.name)[1] or ".mp4")
-    npath = save(narr, os.path.splitext(narr.name)[1] or ".wav")
+    if mode.startswith("أحط لينك"):
+        bar = st.progress(0.0, text="سحب الملفات من اللينك...")
+        fpath, fsec, fmb = fetch_url(film_url, os.path.join(work, "input_film"),
+                                     "الفيلم", bar=bar)
+        film_name = os.path.basename(fpath)
+        if narr_url.strip():
+            npath, nsec, nmb = fetch_url(narr_url, os.path.join(work, "input_narr"),
+                                         "الصوت", bar=bar)
+            st.caption("الفيلم %.1f ميجا في %.1f ثانية · الصوت %.1f ميجا في %.1f ثانية"
+                       % (fmb, fsec, nmb, nsec))
+        else:
+            npath = fpath
+            st.caption("الفيلم %.1f ميجا في %.1f ثانية (هستخدم صوته كتعليق)" % (fmb, fsec))
+        if subs_url.strip():
+            spath, _s, _m = fetch_url(subs_url, os.path.join(work, "input_subs"), "التوقيت", bar=bar)
+            raw = open(spath, "rb").read()
+            for enc in ("utf-8-sig", "utf-8", "cp1256"):
+                try:
+                    subs_text = raw.decode(enc)
+                    break
+                except UnicodeDecodeError:
+                    continue
+            else:
+                subs_text = raw.decode("utf-8", "replace")
+    else:
+        fpath = save(film, os.path.splitext(film.name)[1] or ".mp4")
+        npath = save(narr, os.path.splitext(narr.name)[1] or ".wav")
+        film_name = film.name
     runner.write(job_id, film=fpath, narr=npath, workdir=work, outdir=outdir,
                  rules=rules.to_dict(), status="queued", phase="transcribe",
-                 film_name=film.name, narr_name=narr.name,
+                 film_name=film_name, narr_name=(film_name if mode.startswith("أحط لينك") else narr.name),
                  script_text=script_text.strip() if script_text else "",
                  subs_text=subs_text.strip() if subs_text else "")
     runner.start(job_id, "transcribe")
