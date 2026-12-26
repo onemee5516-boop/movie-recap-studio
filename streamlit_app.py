@@ -260,48 +260,229 @@ def direct_url(url):
     return u
 
 
+def _drive_id(u):
+    for pat in (r"drive\.google\.com/(?:file/d/|open\?id=|uc\?id=|uc\?export=download&id=)([A-Za-z0-9_-]{10,})",
+                r"drive\.usercontent\.google\.com/download\?(?:[^ ]*?&)?id=([A-Za-z0-9_-]{10,})"):
+        m = re.search(pat, u or "")
+        if m:
+            return m.group(1)
+    return ""
+
+
+def direct_candidates(url):
+    """Every URL worth trying for one share link, best first."""
+    u = (url or "").strip()
+    out = []
+    did = _drive_id(u)
+    if did:
+        out.append("https://drive.usercontent.google.com/download?id=%s&export=download&confirm=t" % did)
+        out.append("https://drive.google.com/uc?export=download&id=%s&confirm=t" % did)
+        out.append("https://drive.google.com/uc?export=download&id=%s" % did)
+    elif "dropbox.com" in u:
+        out.append(direct_url(u))
+    out.append(u)
+    seen = []
+    for c in out:
+        if c and c not in seen:
+            seen.append(c)
+    return seen
+
+
+def _looks_html(head, ctype):
+    h = (head or b"")[:2048].lstrip().lower()
+    return ("text/html" in (ctype or "") or h.startswith(b"<!doctype")
+            or h.startswith(b"<html") or b"<html" in h[:400])
+
+
+def _media_ext(head):
+    h = head or b""
+    if h[4:8] == b"ftyp":
+        return ".mp4"
+    if h[:4] == b"\x1aE\xdf\xa3":
+        return ".mkv"
+    if h[:4] == b"RIFF":
+        return ".avi" if h[8:12] == b"AVI " else ".wav"
+    if h[:4] == b"OggS":
+        return ".ogg"
+    if h[:4] == b"fLaC":
+        return ".flac"
+    if h[:3] == b"ID3" or h[:1] == b"\xff":
+        return ".mp3"
+    if h[:4] in (b"\x00\x00\x01\xba", b"\x00\x00\x01\xb3"):
+        return ".mpg"
+    if h[:1] == b"\x47":
+        return ".ts"
+    return ""
+
+
+def _html_form(body):
+    """Drive's confirm / virus-scan page: pull its form action and fields."""
+    import html as _html
+    m = re.search(rb"<form[^>]*>", body, re.I)
+    if not m:
+        return None
+    tag = m.group(0)
+    act = re.search(rb'action="([^"]*)"', tag, re.I)
+    if not act:
+        return None
+    action = _html.unescape(act.group(1).decode("utf-8", "replace"))
+    meth = re.search(rb'method="([^"]*)"', tag, re.I)
+    method = (meth.group(1).decode("utf-8", "replace").lower() if meth else "get")
+    end = body.find(b"</form>", m.end())
+    chunk = body[m.end():end if end > 0 else len(body)]
+    fields = []
+    for im in re.finditer(rb"<input[^>]*>", chunk, re.I):
+        it = im.group(0)
+        nm = re.search(rb'name="([^"]*)"', it, re.I)
+        if not nm:
+            continue
+        vl = re.search(rb'value="([^"]*)"', it, re.I)
+        fields.append((_html.unescape(nm.group(1).decode("utf-8", "replace")),
+                       _html.unescape(vl.group(1).decode("utf-8", "replace")) if vl else ""))
+    if not fields:
+        return None
+    return action, method, fields
+
+
+NO_ACCESS_MSG = ("درايف رجّع صفحة مش ملف — خلي المشاركة «Anyone with the link» "
+                 "وجرب تاني.")
+
+
 def fetch_url(url, dest, label, bar=None):
-    """Download a URL server-side; returns (path, seconds, megabytes)."""
+    """Download a URL server-side; returns (path, seconds, megabytes).
+
+    Follows Drive's confirm / virus-scan page, refuses anything that is not
+    real media, and never leaves a half-written file behind.
+    """
     import time as _t
+    import urllib.parse
     import urllib.request
     import http.cookiejar
-    u = direct_url(url)
+
+    def _drop(path):
+        try:
+            if path and os.path.exists(path):
+                os.remove(path)
+        except Exception:
+            pass
+
+    if bar is not None:
+        bar.progress(0.0, text="سحب %s من اللينك..." % label)
     cj = http.cookiejar.CookieJar()
     op = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
-    op.addheaders = [("User-Agent", "Mozilla/5.0 (compatible; AutoRecap/1.0)")]
+    op.addheaders = [("User-Agent",
+                      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
+                     ("Accept", "*/*")]
     t0 = _t.time()
 
-    def _open(target):
-        return op.open(target, timeout=120)
+    def _get(target):
+        return op.open(target, timeout=180)
 
-    r = _open(u)
-    head = r.read(2048)
-    ctype = (r.headers.get("Content-Type") or "").lower()
-    if "text/html" in ctype:
+    def _post(target, fields):
+        data = urllib.parse.urlencode(fields).encode()
+        req = urllib.request.Request(target, data=data, method="POST")
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        return op.open(req, timeout=180)
+
+    def _no_access(body):
+        low = body[:8000].lower()
+        return (b"you need access" in low or b"request access" in low
+                or b"accounts.google.com/serviceLogin" in low
+                or b"serviceLogin" in low or b"sign in to continue" in low
+                or b"quota" in low and b"exceeded" in low)
+
+    def _open_media(target):
+        """GET target and, when Drive answers with a page, follow its form."""
+        r = _get(target)
+        head = r.read(4096)
+        ctype = (r.headers.get("Content-Type") or "").lower()
+        if not _looks_html(head, ctype):
+            return r, head
         body = head + r.read()
-        m = re.search(rb"confirm=([0-9A-Za-z_-]+)", body) or \
-            re.search(rb'name="confirm"\s+value="([^"]+)"', body)
-        if m:
-            tok = m.group(1).decode()
-            sep = "&" if "?" in u else "?"
-            r = _open(u + sep + "confirm=" + tok)
-            head = r.read(2048)
-        else:
-            raise RuntimeError("اللينك رجّع صفحة ويب مش ملف - لازم يكون لينك تحميل مباشر")
+        form = _html_form(body)
+        if form:
+            action, method, fields = form
+            try:
+                r.close()
+            except Exception:
+                pass
+            if not action.startswith("http"):
+                action = urllib.parse.urljoin(target, action)
+            if method == "post":
+                r = _post(action, fields)
+            else:
+                sep = "&" if "?" in action else "?"
+                r = _get(action + sep + urllib.parse.urlencode(fields))
+            head = r.read(4096)
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if not _looks_html(head, ctype):
+                return r, head
+            body = head + r.read()
+        try:
+            r.close()
+        except Exception:
+            pass
+        if _no_access(body):
+            raise RuntimeError(NO_ACCESS_MSG)
+        raise RuntimeError("اللينك رجّع صفحة ويب مش ملف %s — لازم لينك تحميل مباشر." % label)
+
+    r = None
+    head = b""
+    last = None
+    for cand in direct_candidates(url):
+        try:
+            r, head = _open_media(cand)
+            break
+        except RuntimeError as e:
+            last = e
+            r = None
+        except Exception as e:
+            last = RuntimeError("مش قادر أوصل للينك %s (%s)" % (label, e))
+            r = None
+    if r is None:
+        raise last or RuntimeError("مش قادر أسحب %s من اللينك." % label)
+
+    ext = _media_ext(head)
+    if not ext:
+        try:
+            r.close()
+        except Exception:
+            pass
+        if _looks_html(head, r.headers.get("Content-Type") or ""):
+            raise RuntimeError(NO_ACCESS_MSG)
+        raise RuntimeError("اللي رجع من اللينك مش ملف فيديو/صوت %s." % label)
+    if ext and not dest.lower().endswith(ext):
+        dest = dest + ext
+
     total = int(r.headers.get("Content-Length") or 0)
-    got = len(head)
-    with open(dest, "wb") as f:
-        f.write(head)
-        while True:
-            chunk = r.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
-            got += len(chunk)
-            if bar is not None and total:
-                bar.progress(min(1.0, got / total),
-                             text="%s · %.0f / %.0f ميجا" % (label, got / 1e6, total / 1e6))
-    r.close()
+    got = 0
+    try:
+        with open(dest, "wb") as f:
+            f.write(head)
+            got = len(head)
+            while True:
+                chunk = r.read(1 << 20)
+                if not chunk:
+                    break
+                f.write(chunk)
+                got += len(chunk)
+                if bar is not None and total:
+                    bar.progress(min(1.0, got / float(total)),
+                                 text="%s · %.0f / %.0f ميجا" % (label, got / 1e6, total / 1e6))
+    except Exception as e:
+        _drop(dest)
+        raise RuntimeError("التحميل اتقطع في النص (%s) — جرب تاني." % e)
+    finally:
+        try:
+            r.close()
+        except Exception:
+            pass
+
+    if got < 50000:
+        _drop(dest)
+        raise RuntimeError("الملف اللي نزل صغير جدًا (%d بايت) — يمكن اللينك مش ملف مباشر." % got)
+
     secs = _t.time() - t0
     mb = got / 1e6
     if bar is not None:
@@ -410,14 +591,29 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     outdir = tempfile.mkdtemp(prefix="arc_out_")
     if link_mode:
         bar = st.progress(0.0, text="سحب الملف من اللينك...")
-        fpath, fsec, fmb = fetch_url(film_url, os.path.join(work, "input_film"),
-                                     "الفيلم", bar=bar)
+        try:
+            fpath, fsec, fmb = fetch_url(film_url, os.path.join(work, "input_film"),
+                                         "الفيلم", bar=bar)
+            npath = save(narr, os.path.splitext(narr.name)[1] or ".wav")
+        except Exception as e:
+            # never leave a half-made project behind
+            shutil.rmtree(work, ignore_errors=True)
+            shutil.rmtree(outdir, ignore_errors=True)
+            bar.empty()
+            st.error(str(e))
+            st.stop()
         film_name = os.path.basename(fpath)
-        npath = save(narr, os.path.splitext(narr.name)[1] or ".wav")
         st.caption("الفيلم %.1f ميجا في %.1f ثانية" % (fmb, fsec))
         if subs_url.strip():
-            spath, _s, _m = fetch_url(subs_url, os.path.join(work, "input_subs"), "التوقيت", bar=bar)
-            raw = open(spath, "rb").read()
+            try:
+                spath, _s, _m = fetch_url(subs_url, os.path.join(work, "input_subs"), "التوقيت", bar=bar)
+                raw = open(spath, "rb").read()
+            except Exception as e:
+                shutil.rmtree(work, ignore_errors=True)
+                shutil.rmtree(outdir, ignore_errors=True)
+                bar.empty()
+                st.error(str(e))
+                st.stop()
             for enc in ("utf-8-sig", "utf-8", "cp1256"):
                 try:
                     subs_text = raw.decode(enc)
