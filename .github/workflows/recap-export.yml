@@ -53,8 +53,10 @@ jobs:
       - name: system deps
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-naskh-arabic fonts-dejavu-core
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core fonts-noto-core
+          sudo apt-get install -y -qq fonts-noto-naskh-arabic || true
           ffmpeg -version | head -1
+          fc-list | grep -ci -e noto -e arabic || true
 
       - name: python deps
         run: |
