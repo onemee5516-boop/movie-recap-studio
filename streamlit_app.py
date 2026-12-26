@@ -361,8 +361,7 @@ if link_mode:
     st.caption("حط لينك الفيلم من Google Drive (Share → Anyone with the link) أو أي لينك "
                "تحميل مباشر. التطبيق هو اللي بيسحب الملف، مش تليفونك.")
     film_url = st.text_input("لينك الفيلم", placeholder="https://drive.google.com/file/d/...")
-    narr_url = st.text_input("لينك ملف الصوت (اختياري - لو فاضي هستخدم صوت الفيلم)")
-    subs_url = st.text_input("لينك ملف SRT/VTT (اختياري)")
+    st.caption("التعليق الصوتي هياخده من الفيلم نفسه، والنص من اختيار «النص» فوق.")
 else:
     film = st.file_uploader("Film file", type=["mp4", "mkv", "mov", "avi", "webm"])
     narr = st.file_uploader("Narration audio", type=["wav", "mp3", "m4a", "aac", "ogg"])
@@ -411,18 +410,12 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     work = tempfile.mkdtemp(prefix="arc_work_")
     outdir = tempfile.mkdtemp(prefix="arc_out_")
     if link_mode:
-        bar = st.progress(0.0, text="سحب الملفات من اللينك...")
+        bar = st.progress(0.0, text="سحب الملف من اللينك...")
         fpath, fsec, fmb = fetch_url(film_url, os.path.join(work, "input_film"),
                                      "الفيلم", bar=bar)
         film_name = os.path.basename(fpath)
-        if narr_url.strip():
-            npath, nsec, nmb = fetch_url(narr_url, os.path.join(work, "input_narr"),
-                                         "الصوت", bar=bar)
-            st.caption("الفيلم %.1f ميجا في %.1f ثانية · الصوت %.1f ميجا في %.1f ثانية"
-                       % (fmb, fsec, nmb, nsec))
-        else:
-            npath = fpath
-            st.caption("الفيلم %.1f ميجا في %.1f ثانية (هستخدم صوته كتعليق)" % (fmb, fsec))
+        npath = fpath
+        st.caption("الفيلم %.1f ميجا في %.1f ثانية" % (fmb, fsec))
         if subs_url.strip():
             spath, _s, _m = fetch_url(subs_url, os.path.join(work, "input_subs"), "التوقيت", bar=bar)
             raw = open(spath, "rb").read()
