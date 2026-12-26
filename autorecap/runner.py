@@ -55,6 +55,18 @@ def write(job_id, **kw):
     return st
 
 
+def list_projects():
+    out = []
+    if not os.path.isdir(ROOT):
+        return out
+    for name in os.listdir(ROOT):
+        st = read(name)
+        if st:
+            out.append(st)
+    out.sort(key=lambda x: x.get("created", 0), reverse=True)
+    return out
+
+
 def latest_job():
     if not os.path.isdir(ROOT):
         return None
@@ -190,6 +202,14 @@ def _run(job_id, phase):
                 return
             sents = [{"start": s["start"], "end": s["end"], "text": s["text"],
                       "words": s.get("words") or []} for s in job.sentences]
+            script = (st.get("script_text") or "").strip()
+            if script:
+                from .script_align import align
+                dur = float(getattr(job, "narr_info", {}).get("duration") or 0.0)
+                aligned = align(script, job.sentences, dur)
+                if aligned:
+                    sents = aligned
+                    write(job_id, used_script=True)
             save_sentences(job_id, [{"i": i, "start": s["start"], "end": s["end"],
                                      "text": s["text"]} for i, s in enumerate(sents)])
             save_full(job_id, sents)
