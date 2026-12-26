@@ -88,6 +88,9 @@ with st.sidebar:
 
     st.divider()
     st.subheader("المشاريع")
+    st.caption("المشاريع محفوظة على سيرفر التطبيق. لو التطبيق نام أو اتعمل له "
+               "إعادة تشغيل، الملفات اللي على السيرفر بتتمسح - نزّل الفيديو اللي "
+               "يعجبك على جهازك.")
     projects = runner.list_projects()
     if not projects:
         st.caption("لسه مفيش مشاريع.")
@@ -213,9 +216,24 @@ if job:
 # ---------------- new project ----------------
 st.subheader("مشروع جديد")
 mode = st.radio("النص", ["أرفع ملف صوتي (التوقيت من الصوت)",
-                         "ألصق السكربت وأنا أظبط التوقيت"],
+                         "ألصق السكربت وأنا أظبط التوقيت",
+                         "أرفع ملف SRT/VTT بالتوقيت"],
                 horizontal=True, index=0)
 script_text = ""
+subs_text = ""
+if mode.startswith("أرفع ملف SRT"):
+    subs_up = st.file_uploader("ملف التوقيت (SRT أو VTT)", type=["srt", "vtt"])
+    if subs_up is not None:
+        raw = subs_up.getvalue()
+        for enc in ("utf-8-sig", "utf-8", "cp1256"):
+            try:
+                subs_text = raw.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            subs_text = raw.decode("utf-8", "replace")
+        st.caption("اتقرأ %d حرف - التوقيت والنص هييجوا من الملف ده." % len(subs_text))
 if mode.startswith("ألصق"):
     script_text = st.text_area("السكربت", height=220,
                                placeholder="الصق نص التعليق هنا. كل جملة في سطر أو "
@@ -230,7 +248,23 @@ if film or narr:
     st.caption("الرفع بيتم على سيرفر Streamlit مباشرة - الملفات الكبيرة بتاخد وقت "
                "على حسب سرعة النت.")
 
-ready = bool(film and narr and (not mode.startswith("ألصق") or script_text.strip()))
+# على الموبايل: افتح معرض الفيديو بدل متصفح الملفات
+import streamlit.components.v1 as components
+components.html("""
+<script>
+const doc = window.parent.document;
+const fix = () => {
+  const inputs = doc.querySelectorAll('input[type=file]');
+  if (inputs[0]) inputs[0].setAttribute('accept', 'video/*');
+  if (inputs[1]) inputs[1].setAttribute('accept', 'audio/*');
+};
+fix(); setTimeout(fix, 600); setTimeout(fix, 1800); setTimeout(fix, 3500);
+</script>
+""", height=0)
+
+ready = bool(film and narr and
+             (not mode.startswith("ألصق") or script_text.strip()) and
+             (not mode.startswith("أرفع ملف SRT") or subs_text.strip()))
 if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     rules = EditRules()
     rules.max_shot = float(max_shot)
@@ -250,7 +284,8 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     runner.write(job_id, film=fpath, narr=npath, workdir=work, outdir=outdir,
                  rules=rules.to_dict(), status="queued", phase="transcribe",
                  film_name=film.name, narr_name=narr.name,
-                 script_text=script_text.strip() if script_text else "")
+                 script_text=script_text.strip() if script_text else "",
+                 subs_text=subs_text.strip() if subs_text else "")
     runner.start(job_id, "transcribe")
     st.session_state["current"] = job_id
     gc.collect()
