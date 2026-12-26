@@ -222,7 +222,12 @@ mode = st.radio("النص", ["أرفع ملف صوتي (التوقيت من ال
 script_text = ""
 subs_text = ""
 if mode.startswith("أرفع ملف SRT"):
-    subs_up = st.file_uploader("ملف التوقيت (SRT أو VTT)", type=["srt", "vtt"])
+    subs_up = st.file_uploader(
+        "ملف التوقيت (SRT أو VTT)",
+        help="ارفع ملف SRT أو VTT بترميز UTF-8.")
+    if subs_up is not None and not subs_up.name.lower().endswith((".srt", ".vtt")):
+        st.error("الملف لازم يكون SRT أو VTT.")
+        subs_up = None
     if subs_up is not None:
         raw = subs_up.getvalue()
         for enc in ("utf-8-sig", "utf-8", "cp1256"):
