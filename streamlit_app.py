@@ -57,6 +57,14 @@ def human(sec):
     return "%d:%02d" % (sec // 60, sec % 60)
 
 
+def looks_like_subs(text):
+    """True when pasted text carries SRT/VTT timing lines."""
+    for line in (text or "").splitlines():
+        if "-->" in line and ":" in line:
+            return True
+    return False
+
+
 def open_project(job_id):
     st.session_state["current"] = job_id
     st.rerun()
@@ -180,7 +188,9 @@ if job:
             st.subheader("تعديل النص")
             st.caption("صلّح أي كلمة غلط - التوقيتات بتفضل زي ما هي، والكابشن بيتولّد "
                        "من النص المعدّل.")
-            if job.get("used_script"):
+            if job.get("subs_used"):
+                st.caption("النص والتوقيت جايين من ملف التوقيت - زي ما هو.")
+            elif job.get("used_script"):
                 st.caption("النص جاي من السكربت اللي لصقته، والتوقيت من الصوت.")
             table = pd.DataFrame([{"#": i + 1, "start": round(float(s["start"]), 2),
                                    "end": round(float(s["end"]), 2), "text": s["text"]}
@@ -241,11 +251,17 @@ if mode.startswith("أرفع ملف SRT"):
         st.caption("اتقرأ %d حرف - التوقيت والنص هييجوا من الملف ده." % len(subs_text))
 if mode.startswith("ألصق"):
     script_text = st.text_area("السكربت", height=220,
-                               placeholder="الصق نص التعليق هنا. كل جملة في سطر أو "
-                                           "منقّطة - التطبيق هيطابقها مع الصوت وياخد "
-                                           "التوقيت منه.")
-    st.caption("لازم ترفع ملف التعليق الصوتي كمان - التوقيت بيجي منه، والكلام من "
-               "السكربت بتاعك.")
+                               placeholder="الصق نص التعليق هنا - كل جملة في سطر. "
+                                           "ولو معاك SRT/VTT بتوقيتاته، الصقه زي ما هو "
+                                           "وهيستخدم توقيتاته على طول.")
+    if looks_like_subs(script_text):
+        subs_text = script_text.strip()
+        script_text = ""
+        st.caption("النص فيه توقيتات SRT/VTT - هستخدمها زي ما هي، ومش هظبط توقيت "
+                   "من الصوت.")
+    else:
+        st.caption("لازم ترفع ملف التعليق الصوتي كمان - التوقيت بيجي منه، والكلام "
+                   "من السكربت بتاعك.")
 
 film = st.file_uploader("Film file", type=["mp4", "mkv", "mov", "avi", "webm"])
 narr = st.file_uploader("Narration audio", type=["wav", "mp3", "m4a", "aac", "ogg"])
@@ -274,7 +290,7 @@ fix(); setTimeout(fix, 600); setTimeout(fix, 1800); setTimeout(fix, 3500);
 """, height=0)
 
 ready = bool(film and narr and
-             (not mode.startswith("ألصق") or script_text.strip()) and
+             (not mode.startswith("ألصق") or script_text.strip() or subs_text.strip()) and
              (not mode.startswith("أرفع ملف SRT") or subs_text.strip()))
 if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     rules = EditRules()
