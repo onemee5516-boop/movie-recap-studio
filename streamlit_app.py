@@ -18,6 +18,26 @@ from autorecap.config import EditRules
 
 st.set_page_config(page_title="AutoRecap Studio", layout="wide")
 
+# ---- access gate: the app stays locked unless APP_PASSWORD matches ----
+try:
+    _pw_expected = str(st.secrets.get("APP_PASSWORD", "") or "")
+except Exception:
+    _pw_expected = ""
+if not _pw_expected:
+    st.error("التطبيق مقفول. لازم يتحدد APP_PASSWORD في إعدادات التطبيق.")
+    st.stop()
+if not st.session_state.get("_auth_ok"):
+    st.title("AutoRecap Studio")
+    st.caption("التطبيق خاص - اكتب كلمة السر للدخول.")
+    _pw_try = st.text_input("كلمة السر", type="password")
+    if st.button("دخول", type="primary"):
+        if _pw_try == _pw_expected:
+            st.session_state["_auth_ok"] = True
+            st.rerun()
+        else:
+            st.error("كلمة السر غلط.")
+    st.stop()
+
 STAGE_AR = {
     "probe": "قراءة الملفات",
     "transcribe": "التفريغ",
