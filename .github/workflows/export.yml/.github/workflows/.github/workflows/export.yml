@@ -1,0 +1,106 @@
+name: autorecap-export
+
+on:
+  workflow_dispatch:
+    inputs:
+      film_url:
+        description: "Public URL of the film file"
+        required: true
+      narration_url:
+        description: "Public URL of the narration audio (blank = use film audio)"
+        required: false
+      subs_text:
+        description: "SRT/VTT text with timings (blank = transcribe narration)"
+        required: false
+      script_text:
+        description: "Plain script to align to the narration (blank = none)"
+        required: false
+      rules_json:
+        description: "EditRules overrides as JSON"
+        required: false
+  repository_dispatch:
+    types: [autorecap-export]
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-naskh-arabic || sudo apt-get install -y -qq ffmpeg fonts-noto-core
+          ffmpeg -version | head -1
+          fc-list | grep -ci -e noto -e arabic || true
+
+      - name: python deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: export
+        env:
+          INPUTS_JSON: ${{ toJson(github.event.inputs) }}
+          PAYLOAD_JSON: ${{ toJson(github.event.client_payload) }}
+        run: |
+          mkdir -p out
+          python - <<'PY'
+          import json, os, sys, time, urllib.request
+          sys.path.insert(0, os.getcwd())
+          from autorecap import pipeline, subtitles
+          from autorecap.config import EditRules
+
+          spec = {}
+          for key in ("INPUTS_JSON", "PAYLOAD_JSON"):
+              raw = os.environ.get(key) or ""
+              if raw.strip() and raw.strip() != "null":
+                  try:
+                      spec.update(json.loads(raw))
+                  except Exception:
+                      pass
+
+          def fetch(url, name):
+              path = os.path.join("in", name)
+              os.makedirs("in", exist_ok=True)
+              if os.path.exists(path) and os.path.getsize(path) > 0:
+                  return path
+              urllib.request.urlretrieve(url, path)
+              print("downloaded", name, os.path.getsize(path), "bytes")
+              return path
+
+          film = fetch(spec["film_url"], "film" + os.path.splitext(spec["film_url"])[1][:6])
+          narr_url = spec.get("narration_url") or ""
+          narr = fetch(narr_url, "narr" + os.path.splitext(narr_url)[1][:6]) if narr_url else film
+
+          rules = EditRules.from_dict(json.loads(spec["rules_json"])) if spec.get("rules_json") else EditRules()
+          sents = []
+          if (spec.get("subs_text") or "").strip():
+              sents = subtitles.parse(spec["subs_text"])
+
+          job = pipeline.Job("action", film, narr, None, "work", "out", rules=rules,
+                             emit=lambda e: print("EV", e.get("type"), e.get("key", ""), e.get("detail", "")),
+                             sentences=sents or None)
+          if sents:
+              job.sentences = sents
+              job._transcribe = lambda: None
+          t0 = time.time()
+          ok = job.run()
+          print("RESULT", json.dumps({"ok": bool(ok), "out": job.final_path,
+                                      "stats": job.stats, "seconds": round(time.time() - t0, 1)},
+                                     ensure_ascii=False))
+          if not ok:
+              print("ERROR", job.error)
+              sys.exit(1)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recap-video
+          path: out/
+          if-no-files-found: warn
