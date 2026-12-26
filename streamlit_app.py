@@ -5,6 +5,7 @@ browser tab does not stop it: reopening the page reads the state and shows the
 live progress, with stop / resume buttons. Projects are kept on disk too.
 """
 import gc
+import json
 import os
 import re
 import shutil
@@ -14,7 +15,7 @@ import time
 import pandas as pd
 import streamlit as st
 
-from autorecap import runner
+from autorecap import ghactions, runner
 from autorecap.config import EditRules
 
 st.set_page_config(page_title="AutoRecap Studio", layout="wide")
@@ -542,6 +543,11 @@ if link_mode:
     st.caption("حط لينك الفيلم من Google Drive (Share → Anyone with the link) أو أي لينك "
                "تحميل مباشر. التطبيق هو اللي بيسحب الملف، مش تليفونك.")
     film_url = st.text_input("لينك الفيلم", placeholder="https://drive.google.com/file/d/...")
+    narr_url = st.text_input(
+        "لينك صوت التعليق (اختياري)",
+        placeholder="https://drive.google.com/file/d/...",
+        help="لو سبتها فاضية، التصدير على GitHub هيستخدم صوت الفيلم نفسه. "
+             "التصدير على سيرفر التطبيق لسه محتاج ترفع ملف التعليق.")
 else:
     film = st.file_uploader("Film file", type=["mp4", "mkv", "mov", "avi", "webm"])
 narr = st.file_uploader("Narration audio", type=["wav", "mp3", "m4a", "aac", "ogg"])
@@ -635,3 +641,94 @@ if st.button("١. ابدأ التفريغ", type="primary", disabled=not ready):
     st.session_state["current"] = job_id
     gc.collect()
     st.rerun()
+
+
+# ---------------- GitHub Actions export ----------------
+if link_mode:
+    st.divider()
+    st.subheader("تصدير على GitHub Actions")
+    st.caption("الرندر بيحصل على رنر GitHub مجانًا بدل سيرفر التطبيق: مش بيتأثر "
+               "بالتقطيع (throttle)، والتطبيق بيسحب الفيديو الجاهز في الآخر.")
+    if not ghactions.available():
+        st.info("محتاج GITHUB_TOKEN في Secrets بتاع التطبيق الأول "
+                "(Actions: Read and write على ريبو المشروع).")
+    else:
+        gh_rules = EditRules()
+        gh_rules.max_shot = float(max_shot)
+        gh_rules.min_shot = float(min_shot)
+        gh_rules.target_shot = (gh_rules.min_shot + gh_rules.max_shot) / 2.0
+        gh_rules.whisper_model = whisper_model
+        gh_rules.whisper_language = lang
+        gh_rules.captions = bool(captions_on)
+        if out_h == 720:
+            gh_rules.out_w, gh_rules.out_h = 1280, 720
+        can_go = bool(film_url.strip())
+        if not can_go:
+            st.caption("حط لينك الفيلم الأول.")
+        if st.button("ابدأ التصدير على GitHub", type="primary", disabled=not can_go,
+                     key="gh_start"):
+            try:
+                with st.spinner("ببعت الشغل على GitHub..."):
+                    run = ghactions.dispatch(film_url, narr_url, subs_text,
+                                             script_text,
+                                             json.dumps(gh_rules.to_dict()))
+                st.session_state["gh_run"] = run
+                st.session_state.pop("gh_result", None)
+                st.rerun()
+            except Exception as e:
+                st.error(str(e))
+
+        run = st.session_state.get("gh_run")
+        if run:
+            try:
+                info = ghactions.run_info(run["id"])
+            except Exception as e:
+                st.warning(str(e))
+                info = dict(run)
+            el = ghactions.elapsed_seconds(info)
+            status = info.get("status") or ""
+            concl = info.get("conclusion") or ""
+            st.markdown("الـrun: [#%s](%s)" % (info.get("run_number") or info.get("id"),
+                                               info.get("html_url") or ""))
+            if status in ("queued", "requested", "waiting", "pending", "in_progress"):
+                txt = "مستني رنر..." if status != "in_progress" else "شغال على GitHub..."
+                st.progress(0.55 if status == "in_progress" else 0.15,
+                            text="%s · %s" % (txt, human(el)))
+                time.sleep(10)
+                st.rerun()
+            elif status == "completed" and concl == "success":
+                st.success("الـrun خلص في %s" % human(el))
+                res = st.session_state.get("gh_result")
+                if not res:
+                    try:
+                        with st.spinner("بسحب الفيديو الجاهز من GitHub..."):
+                            mp4, stats, size_mb = ghactions.download(
+                                info["id"], tempfile.mkdtemp(prefix="arc_gh_"))
+                        res = {"mp4": mp4, "stats": stats, "size_mb": size_mb}
+                        st.session_state["gh_result"] = res
+                    except Exception as e:
+                        st.error(str(e))
+                if res:
+                    st.caption("%.1f ميجا" % res["size_mb"])
+                    with open(res["mp4"], "rb") as fh:
+                        st.download_button("تنزيل الفيديو", fh, file_name="recap.mp4",
+                                           mime="video/mp4", key="gh_dl")
+                    try:
+                        st.video(res["mp4"])
+                    except Exception:
+                        pass
+                    stats = res.get("stats") or {}
+                    if stats:
+                        cc = st.columns(4)
+                        cc[0].metric("لقطات", stats.get("shots", "?"))
+                        cc[1].metric("أقصى لقطة", "%ss" % stats.get("max_shot_s", "?"))
+                        cc[2].metric("مدة الفيديو", human(stats.get("duration_s") or 0))
+                        cc[3].metric("وقت الرندر", human(stats.get("seconds_total") or 0))
+                        with st.expander("كل الأرقام"):
+                            st.json(stats)
+            else:
+                st.error("الـrun وقف: %s" % (concl or status))
+                if st.button("جرّب تاني", key="gh_again"):
+                    st.session_state.pop("gh_run", None)
+                    st.session_state.pop("gh_result", None)
+                    st.rerun()

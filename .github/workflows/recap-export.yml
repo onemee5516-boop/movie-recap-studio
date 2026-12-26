@@ -1,0 +1,90 @@
+name: recap-export
+
+# تصدير مونتاج الملخص على رنر GitHub بدل سيرفر Streamlit.
+# التطبيق بينده الـworkflow ده بـworkflow_dispatch وبعدين بيسحب الـartifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      film_url:
+        description: "لينك الفيلم (Drive / Dropbox / لينك مباشر)"
+        required: true
+        type: string
+      narration_url:
+        description: "لينك صوت التعليق (فاضي = صوت الفيلم نفسه)"
+        required: false
+        type: string
+        default: ""
+      subs_text:
+        description: "نص SRT/VTT بالتوقيت (فاضي = تفريغ تلقائي للتعليق)"
+        required: false
+        type: string
+        default: ""
+      script_text:
+        description: "سكربت بدون توقيت (اختياري)"
+        required: false
+        type: string
+        default: ""
+      rules_json:
+        description: "إعدادات القص JSON (اختياري)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: recap-export
+  cancel-in-progress: false
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: system deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-naskh-arabic fonts-dejavu-core
+          ffmpeg -version | head -1
+
+      - name: python deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: disk before
+        run: df -h / | tail -1
+
+      - name: export
+        env:
+          INPUTS_JSON: ${{ toJson(github.event.inputs) }}
+        run: python tools/gh_export.py
+
+      - name: disk after
+        if: always()
+        run: df -h / | tail -1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recap-video
+          path: out/
+          retention-days: 5
+          if-no-files-found: warn
+
+      - name: summary
+        if: always()
+        run: |
+          echo '### recap export' >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat out/stats.json 2>/dev/null >> "$GITHUB_STEP_SUMMARY" || echo "no stats" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
