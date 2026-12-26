@@ -16,7 +16,9 @@ def transcribe(audio_path, model_size="small", compute_type="int8",
     try:
         segments, info = model.transcribe(
             audio_path, vad_filter=True, word_timestamps=True,
-            language=(language or None), beam_size=1, condition_on_previous_text=False)
+            language=(language or None), beam_size=5,
+            condition_on_previous_text=True, temperature=0.0,
+            no_speech_threshold=0.6, compression_ratio_threshold=2.4)
         lang = getattr(info, "language", None)
         dur = getattr(info, "duration", None)
         for s in segments:
