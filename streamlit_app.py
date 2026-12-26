@@ -259,9 +259,15 @@ components.html("""
 <script>
 const doc = window.parent.document;
 const fix = () => {
-  const inputs = doc.querySelectorAll('input[type=file]');
-  if (inputs[0]) inputs[0].setAttribute('accept', 'video/*');
-  if (inputs[1]) inputs[1].setAttribute('accept', 'audio/*');
+  doc.querySelectorAll('input[type=file]').forEach((el) => {
+    const box = el.closest('[data-testid="stFileUploader"]') || el.parentElement;
+    const label = box ? (box.innerText || '') : '';
+    let acc = null;
+    if (label.indexOf('SRT') >= 0) acc = '.srt,.vtt,text/plain';
+    else if (label.indexOf('Film') >= 0) acc = 'video/*';
+    else if (label.indexOf('Narration') >= 0) acc = 'audio/*';
+    if (acc) el.setAttribute('accept', acc);
+  });
 };
 fix(); setTimeout(fix, 600); setTimeout(fix, 1800); setTimeout(fix, 3500);
 </script>
