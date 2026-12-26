@@ -381,8 +381,7 @@ class Job:
 
         import subprocess
         args_path = os.path.join(self.workdir, "export_args.json")
-        base_rules = self.rules.to_dict()
-        base_rules["captions"] = False
+        base_rules = self.rules.to_dict()   # captions burn in the same pass
         json.dump({"parts": self.parts, "narration": self.narration, "music": self.music,
                    "rules": base_rules, "workdir": self.workdir, "out": out,
                    "beats": self.sentences}, open(args_path, "w", encoding="utf-8"),
@@ -397,8 +396,7 @@ class Job:
         for line in (proc.stdout or "").splitlines():
             if line.startswith("RESULT "):
                 self.loud_parts = json.loads(line[7:]).get("loud", {})
-        if self.rules.captions:
-            out = self._caption_stage(out) or out
+        # captions are already burned in the single export pass
         self.final_path = out
         info = media.probe(out)
         loud = media.measure_loudness(out)
