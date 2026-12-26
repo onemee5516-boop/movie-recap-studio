@@ -196,14 +196,25 @@ def _run(job_id, phase):
             write(job_id, status="running", phase="transcribe", started_at=time.time(),
                   pct=0.0, stage="probe", error="")
             job._probe()
-            job._transcribe()
+            subs_sents = []
+            subs_raw = st.get("subs_text") or ""
+            if subs_raw:
+                from .subtitles import parse as _parse_subs
+                subs_sents = _parse_subs(subs_raw)
+                write(job_id, used_script=True, pct=0.6, stage="transcribe",
+                      detail="\u0642\u0631\u0627\u0621\u0629 \u0645\u0644\u0641 \u0627\u0644\u062a\u0648\u0642\u064a\u062a")
+            else:
+                job._transcribe()
             if is_cancelled(job_id):
                 write(job_id, status="stopped")
                 return
             sents = [{"start": s["start"], "end": s["end"], "text": s["text"],
                       "words": s.get("words") or []} for s in job.sentences]
             script = (st.get("script_text") or "").strip()
-            if script:
+            if subs_sents:
+                sents = subs_sents
+                write(job_id, used_script=True, subs_used=True)
+            elif script:
                 from .script_align import align
                 dur = float(getattr(job, "narr_info", {}).get("duration") or 0.0)
                 aligned = align(script, job.sentences, dur)
